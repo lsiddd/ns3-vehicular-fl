@@ -1,3 +1,6 @@
+<!-- SPDX-FileCopyrightText: 2026 Lucas Pacheco -->
+<!-- SPDX-License-Identifier: LicenseRef-MITNC-1.0 -->
+
 # Vehicular federated learning in ns-3
 
 A radio scheduler can influence which data a federated model learns from. A vehicle’s chance of contributing depends on where it drives, how long it takes to train and how much airtime it gets. When data are unevenly distributed across vehicles, connectivity can introduce sampling bias.
@@ -104,4 +107,8 @@ For changes to round timing or delivery, include a regression test that checks w
 
 Built on [ns-3](https://www.nsnam.org/), [5G-LENA](https://5g-lena.cttc.es/) and [Eclipse SUMO](https://eclipse.dev/sumo/). The aggregation rule follows [McMahan et al. (2017)](https://proceedings.mlr.press/v54/mcmahan17a.html).
 
-The vehicular FL module uses [GPL-2.0-only](LICENSES/GPL-2.0-only.txt). See [AUTHORS](AUTHORS) and [LICENSE](LICENSE) for the wider ns-3 distribution.
+## Licensing
+
+The ns-3 simulator and the integrated vehicular FL code remain under [GPL-2.0-only](LICENSES/GPL-2.0-only.txt). Individual upstream files retain their own notices. See [AUTHORS](AUTHORS) and [LICENSE](LICENSE).
+
+This README is separately licensed under [MIT + NO CLAUDE (MITNC-1.0)](LICENSES/LicenseRef-MITNC-1.0.txt). Its exclusion of Anthropic and the other parties defined in Section 2 applies only to material explicitly marked `LicenseRef-MITNC-1.0`. It places no additional restrictions on the GPL-covered software or third-party material.
