@@ -348,7 +348,7 @@ class LearningSession:
         self.output = output
         self.version = 0
         self.round_id = 0
-        self.selected: set[int] = set()
+        self.selected: set[int] | None = None
         self.updates: dict[int, ReceivedUpdate] = {}
         self.metrics = evaluate(data, self.layout, self.global_model)
         self.checkpoint()
@@ -363,17 +363,23 @@ class LearningSession:
         operation = fields["type"]
         round_id = fields["round"]
         if operation == "ASSIGN":
-            if round_id != self.round_id + 1 or self.selected or self.updates:
+            if round_id != self.round_id + 1 or self.selected is not None:
                 raise ValueError("unexpected round at ASSIGN")
+            ready, target = fields["ready"], fields["target"]
+            if not set(ready).issubset(self.partitions) or len(set(ready)) != len(ready):
+                raise ValueError("invalid check-in list")
+            selected = self.strategy.select(round_id, ready, target)
+            if (
+                len(selected) > target
+                or len(selected) != len(set(selected))
+                or not set(selected).issubset(ready)
+            ):
+                raise ValueError("strategy returned an invalid cohort")
             self.round_id = round_id
-            ready = fields["ready"]
-            selected = self.strategy.select(round_id, ready, fields["target"])
-            if len(selected) != len(set(selected)) or not set(selected).issubset(ready):
-                raise ValueError("strategy selected a vehicle without a valid check-in")
             self.selected = set(selected)
             return {"vehicles": selected}, self.global_model if selected else b""
 
-        if round_id != self.round_id:
+        if self.selected is None or round_id != self.round_id:
             raise ValueError("worker request references the wrong round")
         if operation == "FINISH":
             if fields["aggregate"]:
@@ -386,7 +392,7 @@ class LearningSession:
                 self.metrics = evaluate(self.data, self.layout, model)
                 self.checkpoint()
             self.updates.clear()
-            self.selected.clear()
+            self.selected = None
             return {
                 **self.metrics,
                 "model_version": self.version,
