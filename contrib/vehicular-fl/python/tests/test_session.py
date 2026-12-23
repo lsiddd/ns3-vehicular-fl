@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 import torch
+
 from vehicular_fl.learning import LearningSession, TrainingConfig
 
 
@@ -123,3 +124,14 @@ class SessionTests(unittest.TestCase):
         self.assign(2, [])
         self.assertEqual(self.finish(2, False)["test_examples"], 8)
         self.assertEqual(self.evaluate.call_count, 2)
+
+    def test_wall_times_count_work_only_when_it_runs(self):
+        self.aggregate(1)
+        self.assign(2, [])
+        self.finish(2, False)
+        timings = self.session.timings.snapshot()
+        self.assertEqual(timings["checkpoint"]["calls"], 2)
+        for name in ("initial_evaluation", "aggregation", "evaluation"):
+            self.assertEqual(timings[name]["calls"], 1)
+            self.assertGreaterEqual(timings[name]["wall_s"], 0.0)
+        self.assertNotIn("training", timings)

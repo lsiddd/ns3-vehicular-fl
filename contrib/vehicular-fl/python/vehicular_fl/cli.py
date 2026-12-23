@@ -12,6 +12,7 @@ import platform
 import re
 import subprocess
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 
@@ -297,6 +298,7 @@ def prepare(args: argparse.Namespace) -> None:
 
 
 def run(args: argparse.Namespace) -> None:
+    start = time.perf_counter()
     config = configuration(args)
     config["eval_every"] = integer(args.eval_every, "eval-every", 0, 10_000)
     seed, scenario = config["seed"], config["scenario"]
@@ -482,8 +484,21 @@ def run(args: argparse.Namespace) -> None:
     }
     config["pair_sha256"] = digest_json(paired)
     write_json(output / "manifest.json", config)
+    setup = time.perf_counter() - start
     elapsed = simulate(REPO, output, learning)
+    reporting_start = time.perf_counter()
     summary = report(output, config, elapsed)
+    end = time.perf_counter()
+    write_json(
+        output / "performance.json",
+        {
+            "total_wall_s": end - start,
+            "setup_wall_s": setup,
+            "simulation_wall_s": elapsed,
+            "reporting_wall_s": end - reporting_start,
+            "learning_operations": learning.timings.snapshot(),
+        },
+    )
     print(
         f"{summary['aggregated']}/{summary['rounds']} rounds aggregated | "
         f"{summary['accepted']}/{summary['selected']} updates arrived | {elapsed:.2f} s wall time"

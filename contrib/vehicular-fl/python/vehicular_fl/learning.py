@@ -19,6 +19,8 @@ from torch import nn
 from torch.nn import functional as F
 from torchvision.datasets import CIFAR10, CIFAR100
 
+from .timing import Timings
+
 DATASETS = {"cifar10": CIFAR10, "cifar100": CIFAR100}
 NORMALIZATION = {
     "cifar10": ((0.4914, 0.4822, 0.4465), (0.2470, 0.2435, 0.2616)),
@@ -359,14 +361,17 @@ class LearningSession:
         self.round_id = 0
         self.selected: set[int] | None = None
         self.updates: dict[int, ReceivedUpdate] = {}
-        self.metrics = evaluate(data, self.layout, self.global_model)
+        self.timings = Timings()
+        with self.timings.measure("initial_evaluation"):
+            self.metrics = evaluate(data, self.layout, self.global_model)
         self.checkpoint()
 
     def checkpoint(self) -> None:
         path = self.output / f"model-{self.version:04d}.bin"
         temporary = path.with_suffix(".tmp")
-        temporary.write_bytes(self.global_model)
-        temporary.replace(path)
+        with self.timings.measure("checkpoint"):
+            temporary.write_bytes(self.global_model)
+            temporary.replace(path)
 
     def handle(self, fields: dict, payload: bytes) -> tuple[dict, bytes]:
         operation = fields["type"]
@@ -395,10 +400,11 @@ class LearningSession:
             raise ValueError("worker request references the wrong round")
         if operation == "FINISH":
             if fields["aggregate"]:
-                model = self.strategy.aggregate(
-                    self.global_model, list(self.updates.values())
-                )
-                self.layout.decode(model)
+                with self.timings.measure("aggregation"):
+                    model = self.strategy.aggregate(
+                        self.global_model, list(self.updates.values())
+                    )
+                    self.layout.decode(model)
                 self.global_model = model
                 self.version += 1
                 self.metrics = None
@@ -408,7 +414,8 @@ class LearningSession:
                 round_id == self.rounds
                 or (self.eval_every and self.version % self.eval_every == 0)
             ):
-                self.metrics = evaluate(self.data, self.layout, self.global_model)
+                with self.timings.measure("evaluation"):
+                    self.metrics = evaluate(self.data, self.layout, self.global_model)
             self.updates.clear()
             self.selected = None
             return {
@@ -428,9 +435,10 @@ class LearningSession:
                 raise ValueError(
                     "vehicle received a different global model than assigned"
                 )
-            return {}, self.trainer.train(
-                payload, self.partitions[vehicle], round_id, vehicle
-            )
+            with self.timings.measure("training"):
+                return {}, self.trainer.train(
+                    payload, self.partitions[vehicle], round_id, vehicle
+                )
         if operation == "ACCEPT":
             samples = fields["samples"]
             if vehicle in self.updates or samples != len(self.partitions[vehicle]):
