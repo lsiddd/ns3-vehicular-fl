@@ -9,6 +9,7 @@
 #include "ns3/ipv4-address.h"
 #include "ns3/nstime.h"
 
+#include <functional>
 #include <map>
 #include <set>
 
@@ -64,12 +65,15 @@ struct FlAssignment
 
 /**
  * @ingroup vehicular-fl
- * Synchronous training operations, invoked at specific virtual times.
+ * Training operations invoked at specific virtual times.
  */
 class FlBackend
 {
   public:
     virtual ~FlBackend() = default;
+
+    using TrainingResult =
+        std::function<FlBytes()>; ///< Collect a local result at compute completion.
 
     /**
      * @param round One-based round identifier.
@@ -80,6 +84,16 @@ class FlBackend
     virtual FlAssignment Assign(uint32_t round,
                                 const std::vector<uint32_t>& ready,
                                 uint32_t target) = 0;
+
+    /**
+     * Prepare a job after a complete download. The default defers Train until collection.
+     * The vehicle may leave before collection, in which case Finish releases pending jobs.
+     * @param round One-based round identifier.
+     * @param vehicle Vehicle performing the job.
+     * @param model Global parameters delivered to this vehicle.
+     * @return Function called once if the vehicle reaches simulated compute completion.
+     */
+    virtual TrainingResult PrepareTraining(uint32_t round, uint32_t vehicle, FlBytes model);
 
     /**
      * @param round One-based round identifier.
@@ -250,8 +264,8 @@ class FlVehicle : public Application
     void ConnectionFailed(Ptr<Socket> socket);
     /** @param frame Message received from the server. */
     void ReceiveFrame(FlFrame frame);
-    /** Run the backend when the simulated compute interval completes. */
-    void Train();
+    /** Collect the update when the simulated compute interval completes. */
+    void CompleteTraining();
     /** @param reason Reason the session ended. */
     void EndSession(std::string_view reason);
     /** @param event Client event with optional event-specific fields. */
@@ -268,7 +282,7 @@ class FlVehicle : public Application
     uint32_t m_attempts{0};                //!< Connection attempts in the check-in window.
     bool m_hasModel{false};                //!< Whether this session received an assignment.
     Ptr<FlTcpStream> m_stream;             //!< Current TCP session.
-    FlBytes m_model;                       //!< Downloaded model awaiting training.
+    FlBackend::TrainingResult m_result;    ///< Pending training result.
     FlTraffic m_traffic;                   //!< Byte counts at the vehicle endpoint.
     EventId m_openEvent;                   //!< Next round start.
     EventId m_retryEvent;                  //!< Bounded check-in retry.

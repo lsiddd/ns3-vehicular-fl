@@ -26,6 +26,13 @@ FlSettings::BeforeDeadline(uint32_t round, Time instant) const
     return instant < Open(round) + deadline;
 }
 
+FlBackend::TrainingResult
+FlBackend::PrepareTraining(uint32_t round, uint32_t vehicle, FlBytes model)
+{
+    return
+        [this, round, vehicle, model = std::move(model)]() { return Train(round, vehicle, model); };
+}
+
 void
 FlTraffic::Count(std::string_view event, uint32_t bytes)
 {
@@ -509,42 +516,44 @@ FlVehicle::ReceiveFrame(FlFrame frame)
             EndSession(status);
             return;
         }
-        if (type == "ROUND_MODEL" && !m_hasModel &&
-            frame.payload.size() == m_settings->modelBytes &&
-            frame.header.at("schema") == m_settings->schema &&
-            frame.header.at("deadline_ns") == deadline.GetNanoSeconds())
+        if (type != "ROUND_MODEL" || m_hasModel || frame.payload.size() != m_settings->modelBytes ||
+            frame.header.at("schema") != m_settings->schema ||
+            frame.header.at("deadline_ns") != deadline.GetNanoSeconds())
         {
-            m_version = FlUint(frame.header, "version");
-            m_hasModel = true;
-            m_model = std::move(frame.payload);
-            const auto duration = m_settings->jobs.at(m_vehicle).duration;
-            Emit({{"event", "model_received"},
-                  {"version", m_version},
-                  {"model_bytes", m_model.size()},
-                  {"compute_ns", duration.GetNanoSeconds()}});
-            if (m_settings->BeforeDeadline(m_round, Simulator::Now() + duration))
-            {
-                m_trainingEvent = Simulator::Schedule(duration, &FlVehicle::Train, this);
-            }
+            EndSession("invalid_message");
             return;
         }
+        m_version = FlUint(frame.header, "version");
     }
     catch (const FlJson::exception&)
     {
-        // Invalid metadata closes the session below.
+        EndSession("invalid_message");
+        return;
     }
     catch (const std::invalid_argument&)
     {
-        // Invalid metadata closes the session below.
+        EndSession("invalid_message");
+        return;
     }
-    EndSession("invalid_message");
+
+    m_hasModel = true;
+    const auto duration = m_settings->jobs.at(m_vehicle).duration;
+    Emit({{"event", "model_received"},
+          {"version", m_version},
+          {"model_bytes", frame.payload.size()},
+          {"compute_ns", duration.GetNanoSeconds()}});
+    if (m_settings->BeforeDeadline(m_round, Simulator::Now() + duration))
+    {
+        m_result = m_backend->PrepareTraining(m_round, m_vehicle, std::move(frame.payload));
+        m_trainingEvent = Simulator::Schedule(duration, &FlVehicle::CompleteTraining, this);
+    }
 }
 
 void
-FlVehicle::Train()
+FlVehicle::CompleteTraining()
 {
-    auto update = std::make_shared<const FlBytes>(m_backend->Train(m_round, m_vehicle, m_model));
-    m_model.clear();
+    auto update = std::make_shared<const FlBytes>(m_result());
+    m_result = {};
     if (update->size() != m_settings->modelBytes)
     {
         throw std::runtime_error("Training backend returned a model of the wrong size");
@@ -567,7 +576,7 @@ FlVehicle::EndSession(std::string_view reason)
     m_retryEvent.Cancel();
     m_deadlineEvent.Cancel();
     m_trainingEvent.Cancel();
-    m_model.clear();
+    m_result = {};
     if (m_stream)
     {
         m_stream->Close();

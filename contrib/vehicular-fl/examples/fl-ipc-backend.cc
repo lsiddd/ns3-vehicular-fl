@@ -13,8 +13,9 @@
 namespace ns3
 {
 
-FlIpcBackend::FlIpcBackend(const std::string& path, std::chrono::seconds timeout)
-    : m_timeout(timeout)
+FlIpcBackend::FlIpcBackend(const std::string& path, std::chrono::seconds timeout, bool background)
+    : m_timeout(timeout),
+      m_background(background)
 {
     if (timeout <= std::chrono::seconds::zero() || timeout > std::chrono::hours(24))
     {
@@ -147,6 +148,19 @@ FlIpcBackend::Assign(uint32_t round, const std::vector<uint32_t>& ready, uint32_
         Exchange({{"type", "ASSIGN"}, {"round", round}, {"ready", ready}, {"target", target}});
     return {reply.header.at("vehicles").get<std::vector<uint32_t>>(),
             std::make_shared<const FlBytes>(std::move(reply.payload))};
+}
+
+FlBackend::TrainingResult
+FlIpcBackend::PrepareTraining(uint32_t round, uint32_t vehicle, FlBytes model)
+{
+    if (!m_background)
+    {
+        return FlBackend::PrepareTraining(round, vehicle, std::move(model));
+    }
+    Exchange({{"type", "SUBMIT"}, {"round", round}, {"vehicle", vehicle}}, model);
+    return [this, round, vehicle]() {
+        return Exchange({{"type", "COLLECT"}, {"round", round}, {"vehicle", vehicle}}).payload;
+    };
 }
 
 FlBytes

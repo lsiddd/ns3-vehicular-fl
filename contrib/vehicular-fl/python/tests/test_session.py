@@ -3,7 +3,9 @@
 
 import tempfile
 import unittest
+from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
@@ -135,3 +137,59 @@ class SessionTests(unittest.TestCase):
             self.assertEqual(timings[name]["calls"], 1)
             self.assertGreaterEqual(timings[name]["wall_s"], 0.0)
         self.assertNotIn("training", timings)
+
+    def test_background_result_can_only_be_collected_once(self):
+        self.session.pool = self.enterContext(ThreadPoolExecutor(max_workers=1))
+        _, base = self.assign(1, [1])
+        submitted = {"type": "SUBMIT", "round": 1, "vehicle": 1}
+        collect = dict(submitted, type="COLLECT")
+        release = Event()
+
+        def train(*args):
+            if not release.wait(5):
+                raise TimeoutError("submission blocked the simulation")
+            return base
+
+        self.session.trainer.train = Mock(side_effect=train)
+        try:
+            self.assertEqual(self.session.handle(submitted, base), ({}, b""))
+            with self.assertRaises(ValueError):
+                self.session.handle(submitted, base)
+            accept = dict(submitted, type="ACCEPT", samples=4)
+            self.assertFalse(self.session.handle(accept, base)[0]["accepted"])
+        finally:
+            release.set()
+        self.assertEqual(self.session.handle(collect, b""), ({}, base))
+        with self.assertRaises(ValueError):
+            self.session.handle(collect, b"")
+        with self.assertRaises(ValueError):
+            self.session.handle(submitted, base)
+        self.assertTrue(self.session.handle(accept, base)[0]["accepted"])
+        self.finish(1, True)
+        self.assertEqual(self.session.timings.snapshot()["training_wait"]["calls"], 1)
+
+    def test_round_end_drops_uncollected_jobs(self):
+        _, base = self.assign(1, [1])
+        submitted = {"type": "SUBMIT", "round": 1, "vehicle": 1}
+        with self.assertRaises(ValueError):
+            self.session.handle(submitted, base)
+        job = Future()
+        self.session.pool = Mock()
+        self.session.pool.submit.return_value = job
+        self.session.handle(submitted, base)
+        self.finish(1, False)
+        self.assertTrue(job.cancelled())
+        self.assign(2, [1])
+        for number in (1, 2):
+            with self.assertRaises(ValueError):
+                self.session.handle(dict(submitted, type="COLLECT", round=number), b"")
+        self.session.handle(dict(submitted, round=2), base)
+
+    def test_background_error_is_reported_on_collection(self):
+        self.session.pool = self.enterContext(ThreadPoolExecutor(max_workers=1))
+        self.session.trainer.train = Mock(side_effect=RuntimeError("training failed"))
+        _, base = self.assign(1, [1])
+        request = {"type": "SUBMIT", "round": 1, "vehicle": 1}
+        self.session.handle(request, base)
+        with self.assertRaisesRegex(RuntimeError, "training failed"):
+            self.session.handle(dict(request, type="COLLECT"), b"")

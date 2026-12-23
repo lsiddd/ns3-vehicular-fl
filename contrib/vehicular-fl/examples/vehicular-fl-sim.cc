@@ -253,7 +253,8 @@ Run(const FlJson& manifest, const std::string& socketPath, const std::filesystem
     Config::SetDefault("ns3::TcpSocket::ConnCount", UintegerValue(3));
     const auto timeout =
         manifest.contains("ipc_timeout_s") ? FlUint(manifest, "ipc_timeout_s") : 600;
-    FlIpcBackend backend(socketPath, std::chrono::seconds(timeout));
+    const bool background = manifest.contains("workers") && FlUint(manifest, "workers") > 0;
+    FlIpcBackend backend(socketPath, std::chrono::seconds(timeout), background);
     std::ofstream events(output / "events.jsonl");
     events.exceptions(std::ios::badbit | std::ios::failbit);
     const FlTrace trace = [&events](FlJson event) {

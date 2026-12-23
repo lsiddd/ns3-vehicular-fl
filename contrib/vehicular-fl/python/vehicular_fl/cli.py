@@ -12,6 +12,7 @@ import platform
 import subprocess
 import tempfile
 import time
+from contextlib import closing
 from pathlib import Path
 
 import numpy as np
@@ -170,6 +171,7 @@ def run(args: argparse.Namespace) -> None:
     start = time.perf_counter()
     config = configuration(args)
     config["eval_every"] = integer(args.eval_every, "eval-every", 0, 10_000)
+    config["workers"] = integer(args.workers, "workers", 0, 64)
     config["ipc_timeout_s"] = integer(args.ipc_timeout, "ipc-timeout", 1, 86400)
     seed, scenario = config["seed"], config["scenario"]
     simulation, mobility, training_fields = (
@@ -323,6 +325,7 @@ def run(args: argparse.Namespace) -> None:
         output,
         rounds=simulation["rounds"],
         eval_every=config["eval_every"],
+        workers=config["workers"],
     )
     config["initial_metrics"] = learning.metrics
     config["model"] = {
@@ -355,7 +358,8 @@ def run(args: argparse.Namespace) -> None:
     config["pair_sha256"] = digest_json(paired)
     write_json(output / "manifest.json", config)
     setup = time.perf_counter() - start
-    elapsed = simulate(REPO, output, learning)
+    with closing(learning):
+        elapsed = simulate(REPO, output, learning)
     reporting_start = time.perf_counter()
     summary = report(output, config, elapsed)
     end = time.perf_counter()
@@ -424,6 +428,12 @@ def main() -> None:
             command.add_argument("--jobs", type=int, default=4)
             command.add_argument("--assets-only", action="store_true")
         else:
+            command.add_argument(
+                "--workers",
+                type=int,
+                default=0,
+                help="local training threads overlapping simulation (0 for synchronous training)",
+            )
             command.add_argument(
                 "--ipc-timeout",
                 type=int,

@@ -9,6 +9,7 @@ import math
 import platform
 import statistics
 import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Protocol
@@ -340,6 +341,7 @@ class LearningSession:
         *,
         rounds: int | None = None,
         eval_every: int = 1,
+        workers: int = 0,
     ):
         if eval_every < 0 or (eval_every != 1 and not rounds):
             raise ValueError(
@@ -361,10 +363,18 @@ class LearningSession:
         self.round_id = 0
         self.selected: set[int] | None = None
         self.updates: dict[int, ReceivedUpdate] = {}
+        self.pending: dict[int, Future[bytes]] = {}
+        self.started: set[int] = set()
         self.timings = Timings()
         with self.timings.measure("initial_evaluation"):
             self.metrics = evaluate(data, self.layout, self.global_model)
         self.checkpoint()
+        self.pool = ThreadPoolExecutor(max_workers=workers) if workers else None
+
+    def close(self) -> None:
+        """Release workers on both normal exit and simulator failure."""
+        if self.pool is not None:
+            self.pool.shutdown(wait=True, cancel_futures=True)
 
     def checkpoint(self) -> None:
         path = self.output / f"model-{self.version:04d}.bin"
@@ -373,80 +383,119 @@ class LearningSession:
             temporary.write_bytes(self.global_model)
             temporary.replace(path)
 
+    def _assign(
+        self, round_id: int, ready: list[int], target: int
+    ) -> tuple[dict, bytes]:
+        if (
+            round_id != self.round_id + 1
+            or self.selected is not None
+            or (self.rounds is not None and round_id > self.rounds)
+        ):
+            raise ValueError("unexpected round at ASSIGN")
+        registered = set(ready)
+        if len(registered) != len(ready) or not registered.issubset(self.partitions):
+            raise ValueError("invalid check-in list")
+        selected = self.strategy.select(round_id, ready, target)
+        if (
+            len(selected) > target
+            or len(selected) != len(set(selected))
+            or not set(selected).issubset(registered)
+        ):
+            raise ValueError("strategy returned an invalid cohort")
+        self.round_id = round_id
+        self.selected = set(selected)
+        return {"vehicles": selected}, self.global_model if selected else b""
+
+    def _finish(self, aggregate: bool) -> tuple[dict, bytes]:
+        # Jobs for vehicles that left before upload cannot contribute to later rounds.
+        for job in self.pending.values():
+            job.cancel()
+        self.pending.clear()
+        self.started.clear()
+        if aggregate:
+            with self.timings.measure("aggregation"):
+                model = self.strategy.aggregate(
+                    self.global_model, list(self.updates.values())
+                )
+                self.layout.decode(model)
+            self.global_model = model
+            self.version += 1
+            self.metrics = None
+            self.checkpoint()
+        # The last scheduled round can fail quorum with an unevaluated model.
+        if self.metrics is None and (
+            self.round_id == self.rounds
+            or (self.eval_every and self.version % self.eval_every == 0)
+        ):
+            with self.timings.measure("evaluation"):
+                self.metrics = evaluate(self.data, self.layout, self.global_model)
+        self.updates.clear()
+        self.selected = None
+        return {
+            **(
+                self.metrics
+                or {"test_accuracy": None, "test_loss": None, "test_examples": 0}
+            ),
+            "model_version": self.version,
+            "model_sha256": hashlib.sha256(self.global_model).hexdigest(),
+        }, b""
+
+    def _train(self, model: bytes, round_id: int, vehicle: int) -> bytes:
+        with self.timings.measure("training"):
+            return self.trainer.train(
+                model, self.partitions[vehicle], round_id, vehicle
+            )
+
+    def _accept(self, vehicle: int, samples: int, payload: bytes) -> bool:
+        if (
+            vehicle in self.pending
+            or vehicle in self.updates
+            or samples != len(self.partitions[vehicle])
+        ):
+            return False
+        try:
+            values = self.layout.decode(payload)
+        except ValueError:
+            return False
+        self.updates[vehicle] = ReceivedUpdate(vehicle, samples, values)
+        return True
+
     def handle(self, fields: dict, payload: bytes) -> tuple[dict, bytes]:
         operation = fields["type"]
         round_id = fields["round"]
         if operation == "ASSIGN":
-            if round_id != self.round_id + 1 or self.selected is not None:
-                raise ValueError("unexpected round at ASSIGN")
-            ready, target = fields["ready"], fields["target"]
-            registered = set(ready)
-            if len(registered) != len(ready) or not registered.issubset(
-                self.partitions
-            ):
-                raise ValueError("invalid check-in list")
-            selected = self.strategy.select(round_id, ready, target)
-            if (
-                len(selected) > target
-                or len(selected) != len(set(selected))
-                or not set(selected).issubset(registered)
-            ):
-                raise ValueError("strategy returned an invalid cohort")
-            self.round_id = round_id
-            self.selected = set(selected)
-            return {"vehicles": selected}, self.global_model if selected else b""
-
+            return self._assign(round_id, fields["ready"], fields["target"])
         if self.selected is None or round_id != self.round_id:
             raise ValueError("worker request references the wrong round")
         if operation == "FINISH":
-            if fields["aggregate"]:
-                with self.timings.measure("aggregation"):
-                    model = self.strategy.aggregate(
-                        self.global_model, list(self.updates.values())
-                    )
-                    self.layout.decode(model)
-                self.global_model = model
-                self.version += 1
-                self.metrics = None
-                self.checkpoint()
-            # The last scheduled round can fail quorum with an unevaluated model.
-            if self.metrics is None and (
-                round_id == self.rounds
-                or (self.eval_every and self.version % self.eval_every == 0)
-            ):
-                with self.timings.measure("evaluation"):
-                    self.metrics = evaluate(self.data, self.layout, self.global_model)
-            self.updates.clear()
-            self.selected = None
-            return {
-                **(
-                    self.metrics
-                    or {"test_accuracy": None, "test_loss": None, "test_examples": 0}
-                ),
-                "model_version": self.version,
-                "model_sha256": hashlib.sha256(self.global_model).hexdigest(),
-            }, b""
+            return self._finish(fields["aggregate"])
 
         vehicle = fields["vehicle"]
         if vehicle not in self.selected:
             raise ValueError("worker request references an unselected vehicle")
-        if operation == "TRAIN":
+        if operation in {"TRAIN", "SUBMIT"}:
+            if vehicle in self.started:
+                raise ValueError("duplicate training request")
             if payload != self.global_model:
                 raise ValueError(
                     "vehicle received a different global model than assigned"
                 )
-            with self.timings.measure("training"):
-                return {}, self.trainer.train(
-                    payload, self.partitions[vehicle], round_id, vehicle
+            if operation == "SUBMIT":
+                if self.pool is None:
+                    raise ValueError("background training is disabled")
+                # All jobs share the immutable, byte-verified round model.
+                self.pending[vehicle] = self.pool.submit(
+                    self._train, self.global_model, round_id, vehicle
                 )
+            self.started.add(vehicle)
+            if operation == "TRAIN":
+                return {}, self._train(payload, round_id, vehicle)
+            return {}, b""
+        if operation == "COLLECT":
+            if payload or vehicle not in self.pending:
+                raise ValueError("invalid training result request")
+            with self.timings.measure("training_wait"):
+                return {}, self.pending.pop(vehicle).result()
         if operation == "ACCEPT":
-            samples = fields["samples"]
-            if vehicle in self.updates or samples != len(self.partitions[vehicle]):
-                return {"accepted": False}, b""
-            try:
-                values = self.layout.decode(payload)
-            except ValueError:
-                return {"accepted": False}, b""
-            self.updates[vehicle] = ReceivedUpdate(vehicle, samples, values)
-            return {"accepted": True}, b""
+            return {"accepted": self._accept(vehicle, fields["samples"], payload)}, b""
         raise ValueError(f"unknown worker operation {operation}")
