@@ -301,6 +301,7 @@ def run(args: argparse.Namespace) -> None:
     start = time.perf_counter()
     config = configuration(args)
     config["eval_every"] = integer(args.eval_every, "eval-every", 0, 10_000)
+    config["ipc_timeout_s"] = integer(args.ipc_timeout, "ipc-timeout", 1, 86400)
     seed, scenario = config["seed"], config["scenario"]
     simulation, mobility, training_fields = (
         config["simulation"],
@@ -554,6 +555,12 @@ def main() -> None:
             command.add_argument("--jobs", type=int, default=4)
             command.add_argument("--assets-only", action="store_true")
         else:
+            command.add_argument(
+                "--ipc-timeout",
+                type=int,
+                default=600,
+                help="wall-clock seconds per training request and reply (default 600)",
+            )
             command.add_argument(
                 "--eval-every",
                 type=int,

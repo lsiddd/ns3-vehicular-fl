@@ -147,8 +147,12 @@ def simulate(repo: Path, output: Path, learning: LearningSession) -> float:
             try:
                 with _accept(listener, process) as channel:
                     _serve(channel, learning)
-                if process.wait() != 0:
-                    raise RuntimeError(f"ns-3 failed. See {diagnostics}")
+                if process.wait(timeout=30) != 0:
+                    raise RuntimeError("ns-3 failed")
+            except subprocess.TimeoutExpired as error:
+                raise RuntimeError(
+                    f"ns-3 did not exit after EOF. See {diagnostics}"
+                ) from error
             except (RuntimeError, OSError, EOFError, ValueError) as error:
                 log.flush()
                 raise RuntimeError(f"{error} (simulator log: {diagnostics})") from error

@@ -4,6 +4,7 @@
 #include <array>
 #include <cerrno>
 #include <cstring>
+#include <poll.h>
 #include <stdexcept>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -12,8 +13,13 @@
 namespace ns3
 {
 
-FlIpcBackend::FlIpcBackend(const std::string& path)
+FlIpcBackend::FlIpcBackend(const std::string& path, std::chrono::seconds timeout)
+    : m_timeout(timeout)
 {
+    if (timeout <= std::chrono::seconds::zero() || timeout > std::chrono::hours(24))
+    {
+        throw std::invalid_argument("IPC timeout must be between 1 and 86400 seconds");
+    }
     sockaddr_un addr{};
     addr.sun_family = AF_UNIX;
     if (path.size() >= sizeof(addr.sun_path))
@@ -41,12 +47,39 @@ FlIpcBackend::~FlIpcBackend()
 }
 
 void
-FlIpcBackend::Write(std::span<const uint8_t> bytes) const
+FlIpcBackend::WaitFor(short events, Clock::time_point deadline) const
+{
+    pollfd socket{m_fd, events, 0};
+    while (true)
+    {
+        const auto remaining =
+            std::chrono::ceil<std::chrono::milliseconds>(deadline - Clock::now());
+        if (remaining.count() <= 0)
+        {
+            throw std::runtime_error("Training IPC timeout on request " +
+                                     std::to_string(m_requestId));
+        }
+        const int ready = ::poll(&socket, 1, static_cast<int>(remaining.count()));
+        if (ready > 0)
+        {
+            return;
+        }
+        if (ready < 0 && errno != EINTR)
+        {
+            throw std::runtime_error(std::string("Training socket poll failed: ") +
+                                     std::strerror(errno));
+        }
+    }
+}
+
+void
+FlIpcBackend::Write(std::span<const uint8_t> bytes, Clock::time_point deadline) const
 {
     while (!bytes.empty())
     {
-        const auto count = ::send(m_fd, bytes.data(), bytes.size(), 0);
-        if (count < 0 && errno == EINTR)
+        WaitFor(POLLOUT, deadline);
+        const auto count = ::send(m_fd, bytes.data(), bytes.size(), MSG_DONTWAIT);
+        if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
         {
             continue;
         }
@@ -64,13 +97,15 @@ FlIpcBackend::Exchange(FlJson header, std::span<const uint8_t> payload)
     try
     {
         header["request_id"] = ++m_requestId;
-        Write(EncodeFlHeader(std::move(header), payload.size()));
-        Write(payload);
+        const auto deadline = Clock::now() + m_timeout;
+        Write(EncodeFlHeader(std::move(header), payload.size()), deadline);
+        Write(payload, deadline);
         std::array<uint8_t, 64 * 1024> buffer;
         while (true)
         {
-            const auto count = ::recv(m_fd, buffer.data(), buffer.size(), 0);
-            if (count < 0 && errno == EINTR)
+            WaitFor(POLLIN, deadline);
+            const auto count = ::recv(m_fd, buffer.data(), buffer.size(), MSG_DONTWAIT);
+            if (count < 0 && (errno == EINTR || errno == EAGAIN || errno == EWOULDBLOCK))
             {
                 continue;
             }
