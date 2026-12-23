@@ -335,7 +335,16 @@ class LearningSession:
         algorithm: str,
         seed: int,
         output: Path,
+        *,
+        rounds: int | None = None,
+        eval_every: int = 1,
     ):
+        if eval_every < 0 or (eval_every != 1 and not rounds):
+            raise ValueError(
+                "sparse evaluation requires a round count and a nonnegative interval"
+            )
+        self.rounds = rounds
+        self.eval_every = eval_every
         torch.manual_seed(seed)
         model = CifarCnn(data.classes)
         self.layout = TensorLayout(model)
@@ -366,13 +375,16 @@ class LearningSession:
             if round_id != self.round_id + 1 or self.selected is not None:
                 raise ValueError("unexpected round at ASSIGN")
             ready, target = fields["ready"], fields["target"]
-            if not set(ready).issubset(self.partitions) or len(set(ready)) != len(ready):
+            registered = set(ready)
+            if len(registered) != len(ready) or not registered.issubset(
+                self.partitions
+            ):
                 raise ValueError("invalid check-in list")
             selected = self.strategy.select(round_id, ready, target)
             if (
                 len(selected) > target
                 or len(selected) != len(set(selected))
-                or not set(selected).issubset(ready)
+                or not set(selected).issubset(registered)
             ):
                 raise ValueError("strategy returned an invalid cohort")
             self.round_id = round_id
@@ -389,12 +401,21 @@ class LearningSession:
                 self.layout.decode(model)
                 self.global_model = model
                 self.version += 1
-                self.metrics = evaluate(self.data, self.layout, model)
+                self.metrics = None
                 self.checkpoint()
+            # The last scheduled round can fail quorum with an unevaluated model.
+            if self.metrics is None and (
+                round_id == self.rounds
+                or (self.eval_every and self.version % self.eval_every == 0)
+            ):
+                self.metrics = evaluate(self.data, self.layout, self.global_model)
             self.updates.clear()
             self.selected = None
             return {
-                **self.metrics,
+                **(
+                    self.metrics
+                    or {"test_accuracy": None, "test_loss": None, "test_examples": 0}
+                ),
                 "model_version": self.version,
                 "model_sha256": hashlib.sha256(self.global_model).hexdigest(),
             }, b""

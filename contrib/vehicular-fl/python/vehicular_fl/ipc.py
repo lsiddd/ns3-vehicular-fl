@@ -68,9 +68,14 @@ def _serve(channel: socket.socket, learning: LearningSession) -> None:
             reply, body = learning.handle(fields, payload)
             send(channel, {"request_id": request_id, "ok": True, **reply}, body)
             if fields["type"] == "FINISH":
+                accuracy = reply["test_accuracy"]
+                metric = (
+                    "not evaluated"
+                    if accuracy is None
+                    else f"test accuracy {accuracy:.2%}"
+                )
                 print(
-                    f"Round {fields['round']} | model {reply['model_version']} | "
-                    f"test accuracy {reply['test_accuracy']:.2%}",
+                    f"Round {fields['round']} | model {reply['model_version']} | {metric}",
                     flush=True,
                 )
         except Exception as error:

@@ -21,8 +21,8 @@ import torch
 from .ipc import simulate
 from .learning import (
     ALGORITHMS,
-    CifarData,
     DATASETS,
+    CifarData,
     LearningSession,
     TrainingConfig,
     calibrate,
@@ -65,7 +65,7 @@ def configuration(args: argparse.Namespace) -> dict:
                     raise ValueError(f"unknown configuration section or key {key}")
                 if isinstance(config[key], dict):
                     if not isinstance(value, dict):
-                        raise ValueError(f"configuration section {key} must be a table")
+                        raise TypeError(f"configuration section {key} must be a table")
                     unknown = (
                         value.keys()
                         - config[key].keys()
@@ -298,6 +298,7 @@ def prepare(args: argparse.Namespace) -> None:
 
 def run(args: argparse.Namespace) -> None:
     config = configuration(args)
+    config["eval_every"] = integer(args.eval_every, "eval-every", 0, 10_000)
     seed, scenario = config["seed"], config["scenario"]
     simulation, mobility, training_fields = (
         config["simulation"],
@@ -442,7 +443,14 @@ def run(args: argparse.Namespace) -> None:
         **{str(vehicle): indices for vehicle, indices in partitions.items()},
     )
     learning = LearningSession(
-        data, training, partitions, config["algorithm"], seed, output
+        data,
+        training,
+        partitions,
+        config["algorithm"],
+        seed,
+        output,
+        rounds=simulation["rounds"],
+        eval_every=config["eval_every"],
     )
     config["initial_metrics"] = learning.metrics
     config["model"] = {
@@ -531,6 +539,12 @@ def main() -> None:
             command.add_argument("--jobs", type=int, default=4)
             command.add_argument("--assets-only", action="store_true")
         else:
+            command.add_argument(
+                "--eval-every",
+                type=int,
+                default=1,
+                help="evaluate every N model versions (0 for initial and final only)",
+            )
             command.add_argument(
                 "--output", type=Path, help="new directory for run artifacts"
             )

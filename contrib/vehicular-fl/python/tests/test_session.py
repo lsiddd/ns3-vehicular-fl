@@ -9,7 +9,6 @@ from unittest.mock import Mock, patch
 
 import numpy as np
 import torch
-
 from vehicular_fl.learning import LearningSession, TrainingConfig
 
 
@@ -61,9 +60,11 @@ class SessionTests(unittest.TestCase):
     def test_invalid_selection_does_not_advance_the_round(self):
         with self.assertRaises(ValueError):
             self.assign(1, [3])
-        with patch.object(self.session.strategy, "select", return_value=[1, 2]):
-            with self.assertRaises(ValueError):
-                self.assign(1, [1, 2])
+        with (
+            patch.object(self.session.strategy, "select", return_value=[1, 2]),
+            self.assertRaises(ValueError),
+        ):
+            self.assign(1, [1, 2])
         self.assertEqual(self.assign(1, [1])[0]["vehicles"], [1])
 
     def test_skipped_round_discards_updates_and_preserves_checkpoint(self):
@@ -82,3 +83,43 @@ class SessionTests(unittest.TestCase):
         self.assertFalse(self.session.updates)
         self.assertFalse((self.output / "model-0001.bin").exists())
         self.evaluate.assert_called_once()
+
+    def aggregate(self, number):
+        _, base = self.assign(number, [1])
+        fields = {"type": "ACCEPT", "round": number, "vehicle": 1, "samples": 4}
+        self.assertTrue(self.session.handle(fields, base)[0]["accepted"])
+        return self.finish(number, True)
+
+    def test_every_second_version_and_final_skipped_round(self):
+        self.session.rounds = 5
+        self.session.eval_every = 2
+        first = self.aggregate(1)
+        self.assertIsNone(first["test_accuracy"])
+        self.assertIsNone(first["test_loss"])
+        self.assertEqual(first["test_examples"], 0)
+        self.assertTrue((self.output / "model-0001.bin").is_file())
+        self.assign(2, [])
+        self.assertIsNone(self.finish(2, False)["test_accuracy"])
+        self.assertEqual(self.aggregate(3)["test_accuracy"], 0.5)
+        self.assertIsNone(self.aggregate(4)["test_accuracy"])
+        self.assign(5, [])
+        self.assertEqual(self.finish(5, False)["test_accuracy"], 0.5)
+        self.assertEqual(self.evaluate.call_count, 3)
+
+    def test_final_only_does_not_reuse_previous_version_metrics(self):
+        self.session.rounds = 2
+        self.session.eval_every = 0
+        self.assertIsNone(self.aggregate(1)["test_accuracy"])
+        self.evaluate.return_value = {
+            "test_accuracy": 0.75,
+            "test_loss": 0.6,
+            "test_examples": 8,
+        }
+        self.assertEqual(self.aggregate(2)["test_accuracy"], 0.75)
+        self.assertEqual(self.evaluate.call_count, 2)
+
+    def test_default_evaluates_each_version_exactly_once(self):
+        self.assertEqual(self.aggregate(1)["test_examples"], 8)
+        self.assign(2, [])
+        self.assertEqual(self.finish(2, False)["test_examples"], 8)
+        self.assertEqual(self.evaluate.call_count, 2)
