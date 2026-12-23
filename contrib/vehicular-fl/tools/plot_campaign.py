@@ -1,4 +1,5 @@
-# SPDX-License-Identifier: GPL-2.0-only
+# SPDX-FileCopyrightText: 2026 Lucas Pacheco
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
 """Generate a standalone scientific figure gallery for completed vehicular FL runs."""
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from matplotlib.colors import LogNorm, Normalize
 from matplotlib.lines import Line2D
 from matplotlib.patches import Rectangle
 from matplotlib.ticker import PercentFormatter
-from vehicular_fl.learning import CifarData
+from torchvision.datasets import CIFAR10, CIFAR100
 
 matplotlib.use("Agg")
 
@@ -911,12 +912,14 @@ def draw_partitions(runs, datasets, cache):
     )
     for i, dataset in enumerate(datasets):
         run = next(r for r in runs if r.dataset == dataset)
-        data = CifarData(dataset, cache / "cifar")
+        dataset_type = {"cifar10": CIFAR10, "cifar100": CIFAR100}[dataset]
+        training = dataset_type(cache / "cifar", train=True)
+        labels = np.asarray(training.targets, dtype=np.int64)
         with np.load(run.path / "partitions.npz", allow_pickle=False) as index:
             ids = sorted(index.files, key=int)
             counts = np.asarray(
                 [
-                    np.bincount(data.train_labels[index[key]], minlength=data.classes)
+                    np.bincount(labels[index[key]], minlength=len(training.classes))
                     for key in ids
                 ]
             )

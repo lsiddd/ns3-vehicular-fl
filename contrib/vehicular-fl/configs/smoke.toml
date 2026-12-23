@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Lucas Pacheco
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+
 scenario = "smoke"
 dataset = "cifar10"
 algorithm = "fedavg"

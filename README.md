@@ -109,6 +109,6 @@ Built on [ns-3](https://www.nsnam.org/), [5G-LENA](https://5g-lena.cttc.es/) and
 
 ## Licensing
 
-The ns-3 simulator and the integrated vehicular FL code remain under [GPL-2.0-only](LICENSES/GPL-2.0-only.txt). Individual upstream files retain their own notices. See [AUTHORS](AUTHORS) and [LICENSE](LICENSE).
+The ns-3 simulator, the C++ FL applications and the integrated Python training backend remain under [GPL-2.0-only](LICENSES/GPL-2.0-only.txt). Individual upstream files retain their own notices. See [AUTHORS](AUTHORS) and [LICENSE](LICENSE).
 
-This README is separately licensed under [MIT + NO CLAUDE (MITNC-1.0)](LICENSES/LicenseRef-MITNC-1.0.txt). Its exclusion of Anthropic and the other parties defined in Section 2 applies only to material explicitly marked `LicenseRef-MITNC-1.0`. It places no additional restrictions on the GPL-covered software or third-party material.
+This README, the [TOML presets](contrib/vehicular-fl/configs) and the [standalone plotting tool](contrib/vehicular-fl/tools/plot_campaign.py) are separately licensed under [MIT + NO CLAUDE (MITNC-1.0)](LICENSES/LicenseRef-MITNC-1.0.txt). The files carry the identifier `LicenseRef-MITNC-1.0`. Section 2 excludes Anthropic and the other parties it defines. That restriction also follows derivatives of the covered material. It places no additional conditions on GPL-covered software or third-party datasets.
