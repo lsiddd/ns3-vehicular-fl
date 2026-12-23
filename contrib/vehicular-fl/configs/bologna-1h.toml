@@ -1,0 +1,25 @@
+# One hour of public Pasubio demand. Homogeneous input across LTE and NR.
+[simulation]
+duration = 3600.0
+start = 120.0
+rounds = 12
+period = 300.0
+check_in = 4.0
+deadline = 100.0
+target = 2
+quorum = 1
+
+[mobility]
+fcd_start = 0.0
+fcd_step = 1.0
+stratify_by_round = true
+clients = 24
+background = 8
+bounds = [250.0, 1000.0, 200.0, 850.0]
+sites = [[400.0, 400.0, 10.0], [725.0, 450.0, 10.0], [850.0, 730.0, 10.0]]
+
+[training]
+learning_rate = 0.025
+
+[network]
+nr_channel = "TwoRay"

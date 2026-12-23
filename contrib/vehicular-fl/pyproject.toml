@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vehicular-fl"
+version = "0.1.0"
+description = "Packet-level vehicular federated learning experiments for ns-3.49"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "eclipse-sumo==1.28.0",
+    "numpy>=1.26,<3",
+    "torch==2.9.1",
+    "torchvision==0.24.1",
+]
+
+[project.scripts]
+vehicular-fl = "vehicular_fl.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["python"]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }
+torchvision = { index = "pytorch-cpu", marker = "sys_platform == 'linux'" }

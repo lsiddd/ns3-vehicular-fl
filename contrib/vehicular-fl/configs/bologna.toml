@@ -1,0 +1,53 @@
+scenario = "bologna"
+dataset = "cifar10"
+algorithm = "fedavg"
+rat = "lte"
+seed = 7
+
+[simulation]
+duration = 180.0
+start = 2.5
+rounds = 4
+period = 45.0
+check_in = 2.0
+deadline = 40.0
+target = 6
+quorum = 2
+
+[mobility]
+fcd_start = 600.0
+fcd_step = 0.2
+attach_spacing = 0.085
+stratify_by_round = false
+clients = 32
+background = 12
+sites = [[300.0, 335.0, 10.0], [910.0, 335.0, 10.0], [1520.0, 335.0, 10.0],
+         [350.0, 1000.0, 10.0], [910.0, 1000.0, 10.0], [1520.0, 1000.0, 10.0]]
+
+[training]
+epochs = 1
+batch_size = 32
+learning_rate = 0.05
+partition = "dirichlet"
+alpha = 0.5
+sample_limit = 0
+
+[network]
+backhaul_rate = "1Gbps"
+backhaul_ms = 5.0
+backhaul_queue = "512p"
+s1_ms = 2.0
+x2_ms = 1.0
+station_power_dbm = 32.0
+vehicle_power_dbm = 23.0
+shadowing = true
+line_of_sight = false
+lte_eva = true
+inter_ue_spatial_consistency = false
+nr_channel = "ThreeGpp"
+nr_bandwidth_mhz = 40
+nr_pattern = "DL|DL|DL|S|UL|"
+
+[traffic]
+uplink_rate = "500kbps"
+downlink_rate = "2Mbps"

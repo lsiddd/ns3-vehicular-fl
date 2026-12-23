@@ -1,0 +1,48 @@
+scenario = "smoke"
+dataset = "cifar10"
+algorithm = "fedavg"
+rat = "lte"
+seed = 7
+
+[simulation]
+duration = 21.0
+start = 0.75
+rounds = 2
+period = 10.0
+check_in = 1.25
+deadline = 9.5
+target = 2
+quorum = 2
+
+[mobility]
+clients = 2
+background = 0
+sites = [[0.0, 0.0, 10.0], [200.0, 0.0, 10.0]]
+
+[training]
+epochs = 1
+batch_size = 32
+learning_rate = 0.05
+partition = "dirichlet"
+alpha = 0.5
+sample_limit = 128
+
+[network]
+backhaul_rate = "8Mbps"
+backhaul_ms = 5.0
+backhaul_queue = "256p"
+s1_ms = 2.0
+x2_ms = 1.0
+station_power_dbm = 30.0
+vehicle_power_dbm = 23.0
+shadowing = false
+line_of_sight = true
+lte_eva = false
+inter_ue_spatial_consistency = false
+nr_channel = "ThreeGpp"
+nr_bandwidth_mhz = 40
+nr_pattern = "DL|DL|DL|S|UL|"
+
+[traffic]
+uplink_rate = "500kbps"
+downlink_rate = "2Mbps"

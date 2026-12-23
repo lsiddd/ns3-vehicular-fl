@@ -1,0 +1,16 @@
+[simulation]
+duration = 22.0
+rounds = 1
+period = 22.0
+deadline = 18.0
+target = 4
+quorum = 1
+
+[mobility]
+clients = 6
+background = 2
+bounds = [250.0, 1000.0, 200.0, 850.0]
+sites = [[400.0, 400.0, 10.0], [725.0, 450.0, 10.0], [850.0, 730.0, 10.0]]
+
+[training]
+sample_limit = 512

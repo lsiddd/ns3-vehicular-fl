@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "fl-ipc-backend.h"
+
+#include <array>
+#include <cerrno>
+#include <cstring>
+#include <stdexcept>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+namespace ns3
+{
+
+FlIpcBackend::FlIpcBackend(const std::string& path)
+{
+    sockaddr_un addr{};
+    addr.sun_family = AF_UNIX;
+    if (path.size() >= sizeof(addr.sun_path))
+    {
+        throw std::runtime_error("Path exceeds the Unix socket address limit");
+    }
+    std::memcpy(addr.sun_path, path.c_str(), path.size() + 1);
+    m_fd = ::socket(AF_UNIX, SOCK_STREAM, 0);
+    if (m_fd < 0)
+    {
+        throw std::runtime_error("Could not create the training socket");
+    }
+    if (::connect(m_fd, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) < 0)
+    {
+        const auto error = errno;
+        ::close(m_fd);
+        throw std::runtime_error(std::string("Could not reach the training process: ") +
+                                 std::strerror(error));
+    }
+}
+
+FlIpcBackend::~FlIpcBackend()
+{
+    ::close(m_fd);
+}
+
+void
+FlIpcBackend::Write(std::span<const uint8_t> bytes) const
+{
+    while (!bytes.empty())
+    {
+        const auto count = ::send(m_fd, bytes.data(), bytes.size(), 0);
+        if (count < 0 && errno == EINTR)
+        {
+            continue;
+        }
+        if (count <= 0)
+        {
+            throw std::runtime_error("Connection to the training process closed during a write");
+        }
+        bytes = bytes.subspan(count);
+    }
+}
+
+FlFrame
+FlIpcBackend::Exchange(FlJson header, std::span<const uint8_t> payload)
+{
+    try
+    {
+        header["request_id"] = ++m_requestId;
+        Write(EncodeFlHeader(std::move(header), payload.size()));
+        Write(payload);
+        std::array<uint8_t, 64 * 1024> buffer;
+        while (true)
+        {
+            const auto count = ::recv(m_fd, buffer.data(), buffer.size(), 0);
+            if (count < 0 && errno == EINTR)
+            {
+                continue;
+            }
+            if (count <= 0)
+            {
+                throw std::runtime_error("The training process closed without replying");
+            }
+            auto frames = m_decoder.Feed(std::span(buffer).first(count));
+            if (frames.empty())
+            {
+                continue;
+            }
+            if (frames.size() != 1 || FlUint(frames[0].header, "request_id") != m_requestId)
+            {
+                throw std::runtime_error("Unexpected reply from the training process");
+            }
+            if (!frames[0].header.at("ok").get<bool>())
+            {
+                throw std::runtime_error("Training process: " +
+                                         frames[0].header.at("error").get<std::string>());
+            }
+            return std::move(frames.front());
+        }
+    }
+    catch (const FlJson::exception& error)
+    {
+        throw std::runtime_error(std::string("Invalid training reply: ") + error.what());
+    }
+    catch (const std::invalid_argument& error)
+    {
+        throw std::runtime_error(std::string("Invalid training frame: ") + error.what());
+    }
+}
+
+FlAssignment
+FlIpcBackend::Assign(uint32_t round, const std::vector<uint32_t>& ready, uint32_t target)
+{
+    auto reply =
+        Exchange({{"type", "ASSIGN"}, {"round", round}, {"ready", ready}, {"target", target}});
+    return {reply.header.at("vehicles").get<std::vector<uint32_t>>(),
+            std::make_shared<const FlBytes>(std::move(reply.payload))};
+}
+
+FlBytes
+FlIpcBackend::Train(uint32_t round, uint32_t vehicle, const FlBytes& model)
+{
+    return Exchange({{"type", "TRAIN"}, {"round", round}, {"vehicle", vehicle}}, model).payload;
+}
+
+bool
+FlIpcBackend::Accept(uint32_t round, uint32_t vehicle, uint32_t samples, const FlBytes& update)
+{
+    return Exchange(
+               {{"type", "ACCEPT"}, {"round", round}, {"vehicle", vehicle}, {"samples", samples}},
+               update)
+        .header.at("accepted")
+        .get<bool>();
+}
+
+FlJson
+FlIpcBackend::Finish(uint32_t round, bool aggregate)
+{
+    auto reply = Exchange({{"type", "FINISH"}, {"round", round}, {"aggregate", aggregate}});
+    reply.header.erase("request_id");
+    reply.header.erase("protocol");
+    reply.header.erase("payload_bytes");
+    reply.header.erase("ok");
+    return reply.header;
+}
+
+} // namespace ns3

@@ -1,0 +1,107 @@
+diff --git a/model/nr-qos-rule-classifier.cc b/model/nr-qos-rule-classifier.cc
+index b54eb67..855b57f 100644
+--- a/model/nr-qos-rule-classifier.cc
++++ b/model/nr-qos-rule-classifier.cc
+@@ -23,6 +23,8 @@
+ #include "ns3/tcp-header.h"
+ #include "ns3/udp-header.h"
+ 
++#include <algorithm>
++
+ namespace ns3
+ {
+ 
+@@ -37,13 +39,24 @@ void
+ NrQosRuleClassifier::Add(Ptr<NrQosRule> rule, uint8_t qfi)
+ {
+     NS_LOG_FUNCTION(this << rule << +qfi);
+-    NS_ASSERT_MSG(qfi >= 0 && qfi <= 63, "QFI must be in range 0-63");
++    NS_ASSERT_MSG(qfi <= 63, "QFI must be in range 0-63");
+ 
+-    // Set the QFI in the rule for later retrieval during classification
++    auto previous =
++        std::find_if(m_qosRuleMap.begin(), m_qosRuleMap.end(), [qfi](const auto& entry) {
++            return entry.second->GetQfi() == qfi;
++        });
+     rule->SetQfi(qfi);
+-
+-    // Extract the rule precedence and insert into multimap
+-    uint8_t precedence = rule->GetPrecedence();
++    const auto precedence = rule->GetPrecedence();
++    if (previous != m_qosRuleMap.end())
++    {
++        // Re-establishing a session can change its rule while retaining its QFI.
++        if (previous->first == precedence)
++        {
++            previous->second = rule;
++            return;
++        }
++        m_qosRuleMap.erase(previous);
++    }
+     m_qosRuleMap.insert({precedence, rule});
+     NS_LOG_INFO("Added rule with QFI " << +qfi << " and precedence " << +precedence);
+ 
+diff --git a/model/nr-qos-rule-classifier.h b/model/nr-qos-rule-classifier.h
+index 1baa4da..ff86943 100644
+--- a/model/nr-qos-rule-classifier.h
++++ b/model/nr-qos-rule-classifier.h
+@@ -45,7 +45,7 @@ class NR_EXPORT NrQosRuleClassifier : public SimpleRefCount<NrQosRuleClassifier>
+     NrQosRuleClassifier();
+ 
+     /**
+-     * add a QoS rule to the Classifier
++     * Adds or replaces the QoS rule for a flow.
+      *
+      * @param rule the QoS rule to be added
+      * @param qfi the QoS Flow ID (QFI) of the bearer which will be classified
+diff --git a/test/nr-test-qos-rule-classifier.cc b/test/nr-test-qos-rule-classifier.cc
+index a7bf16a..4e46a61 100644
+--- a/test/nr-test-qos-rule-classifier.cc
++++ b/test/nr-test-qos-rule-classifier.cc
+@@ -220,6 +220,38 @@ NrQosRuleClassifierTestCase::DoRun()
+     }
+ }
+ 
++/** @ingroup nr-test
++ * Verify that repeated session setup replaces the rule for an existing QFI.
++ */
++class NrRepeatedQosRuleTestCase : public TestCase
++{
++  public:
++    /** Construct the repeated QoS rule test case. */
++    NrRepeatedQosRuleTestCase()
++        : TestCase("Repeated activation only keeps one rule per QFI")
++    {
++    }
++
++  private:
++    void DoRun() override
++    {
++        auto classifier = Create<NrQosRuleClassifier>();
++        constexpr uint8_t qfi = 1;
++        for (uint32_t attempt = 0; attempt < 80; ++attempt)
++        {
++            classifier->Add(NrQosRule::Default(), qfi);
++        }
++        auto changed = NrQosRule::Default();
++        changed->SetPrecedence(17);
++        classifier->Add(changed, qfi);
++
++        const bool removed = classifier->Delete(qfi);
++        NS_TEST_ASSERT_MSG_EQ(removed, true, "The default flow should have an active rule");
++        const bool duplicate = classifier->Delete(qfi);
++        NS_TEST_ASSERT_MSG_EQ(duplicate, false, "No stale copy of the flow rule should remain");
++    }
++};
++
+ /**
+  * @ingroup nr-test
+  *
+@@ -241,6 +273,7 @@ NrQosRuleClassifierTestSuite::NrQosRuleClassifierTestSuite()
+     : TestSuite("nr-qos-rule-classifier", Type::UNIT)
+ {
+     NS_LOG_FUNCTION(this);
++    AddTestCase(new NrRepeatedQosRuleTestCase(), TestCase::Duration::QUICK);
+ 
+     /////////////////////////////////////////////////////////////////////////////////
+     // Same testcases using IPv4 and IPv6 addresses

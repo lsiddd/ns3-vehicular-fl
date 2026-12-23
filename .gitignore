@@ -1,0 +1,19 @@
+# ns-3 build and test outputs
+/build/
+/cmake-cache/
+/.lock-ns3_*_build
+/testpy-output/
+/testpy.supp
+/CMakeUserPresets.json
+/compile_commands.json
+
+# Local environments and editor state
+.DS_Store
+.vscode/
+.idea/
+.venv/
+.ruff_cache/
+.pytest_cache/
+__pycache__/
+*.py[cod]
+*.egg-info/
