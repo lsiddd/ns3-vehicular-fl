@@ -5,10 +5,23 @@ from __future__ import annotations
 
 import csv
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from .mobility import NS
+
+RADIO_FIELDS = [
+    "time_ns",
+    "event",
+    "vehicle",
+    "imsi",
+    "cell",
+    "rnti",
+    "target_cell",
+    "rsrp_dbm",
+    "sinr_db",
+    "rsrq_db",
+]
 
 
 def write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
@@ -18,11 +31,28 @@ def write_csv(path: Path, rows: list[dict], fields: list[str]) -> None:
         writer.writerows(rows)
 
 
+def missed_stage(client: dict) -> str:
+    """First uncompleted delivery stage for a selected vehicle."""
+    if "model_received_ns" not in client:
+        return "download"
+    if "update_sent_ns" not in client:
+        return "compute"
+    if "update_received_ns" not in client:
+        return "upload"
+    return "validation"
+
+
 def report(output: Path, manifest: dict, wall_s: float) -> dict:
     selected: dict[int, dict] = {}
     clients: dict[tuple[int, int], dict] = defaultdict(dict)
-    rounds, radio = [], []
-    with (output / "events.jsonl").open(encoding="utf-8") as file:
+    rounds = []
+    radio_counts = Counter()
+    with (
+        (output / "events.jsonl").open(encoding="utf-8") as file,
+        (output / "radio.csv").open("w", newline="", encoding="utf-8") as radio_file,
+    ):
+        radio = csv.DictWriter(radio_file, RADIO_FIELDS, extrasaction="ignore")
+        radio.writeheader()
         for line in file:
             event = json.loads(line)
             name = event["event"]
@@ -47,7 +77,8 @@ def report(output: Path, manifest: dict, wall_s: float) -> dict:
             if name.startswith(("radio_", "handover_")) or name.endswith(
                 "_measurement"
             ):
-                radio.append(event)
+                radio.writerow(event)
+                radio_counts[name] += 1
             if not round_id or not vehicle:
                 continue
             row = clients[round_id, vehicle]
@@ -76,6 +107,7 @@ def report(output: Path, manifest: dict, wall_s: float) -> dict:
                     row[f"{other}_{key}"] = row.get(f"{other}_{key}", 0) + event[key]
                 row[f"{name}_status"] = event["status"]
 
+    missed = Counter()
     for (round_id, vehicle), row in clients.items():
         row["selected"] = vehicle in selected[round_id]["selected"]
         row.setdefault(
@@ -86,6 +118,9 @@ def report(output: Path, manifest: dict, wall_s: float) -> dict:
             if "check_in_ns" in row
             else "no_check_in",
         )
+        if row["selected"] and row["status"] != "accepted":
+            row["missed_stage"] = missed_stage(row)
+            missed[row["missed_stage"]] += 1
     write_csv(
         output / "rounds.csv",
         rounds,
@@ -114,6 +149,7 @@ def report(output: Path, manifest: dict, wall_s: float) -> dict:
             "vehicle",
             "selected",
             "status",
+            "missed_stage",
             "check_in_ns",
             "model_sent_ns",
             "model_received_ns",
@@ -135,22 +171,6 @@ def report(output: Path, manifest: dict, wall_s: float) -> dict:
             "server_session_status",
         ],
     )
-    write_csv(
-        output / "radio.csv",
-        radio,
-        [
-            "time_ns",
-            "event",
-            "vehicle",
-            "imsi",
-            "cell",
-            "rnti",
-            "target_cell",
-            "rsrp_dbm",
-            "sinr_db",
-            "rsrq_db",
-        ],
-    )
     with (output / "flows.csv").open(newline="", encoding="utf-8") as file:
         flow_totals = defaultdict(int)
         for flow in csv.DictReader(file):
@@ -163,6 +183,7 @@ def report(output: Path, manifest: dict, wall_s: float) -> dict:
                 )
     if len(rounds) != manifest["simulation"]["rounds"]:
         raise RuntimeError("simulation exited before all configured rounds closed")
+    aggregated = [row for row in rounds if row["status"] == "aggregated"]
     summary = {
         "scenario": manifest["scenario"],
         "rat": manifest["rat"],
@@ -170,17 +191,24 @@ def report(output: Path, manifest: dict, wall_s: float) -> dict:
         "seed": manifest["seed"],
         "pair_sha256": manifest["pair_sha256"],
         "rounds": len(rounds),
-        "aggregated": sum(row["status"] == "aggregated" for row in rounds),
+        "aggregated": len(aggregated),
+        "single_client_aggregations": sum(
+            row["accepted_count"] == 1 for row in aggregated
+        ),
+        "updates_aggregated": sum(row["accepted_count"] for row in aggregated),
+        "downloads_completed": sum(
+            "model_received_ns" in row for row in clients.values()
+        ),
+        "uploads_started": sum("update_sent_ns" in row for row in clients.values()),
+        "missed_by_stage": dict(missed),
         "selected": sum(row["selected_count"] for row in rounds),
         "accepted": sum(row["accepted_count"] for row in rounds),
         "initial_test_accuracy": manifest["initial_metrics"]["test_accuracy"],
         "final_test_accuracy": rounds[-1]["test_accuracy"],
         "final_test_loss": rounds[-1]["test_loss"],
         "final_checkpoint_sha256": rounds[-1]["model_sha256"],
-        "handover_completed": sum(row["event"] == "handover_complete" for row in radio),
-        "radio_link_failures": sum(
-            row["event"] == "radio_link_failure" for row in radio
-        ),
+        "handover_completed": radio_counts["handover_complete"],
+        "radio_link_failures": radio_counts["radio_link_failure"],
         "simulated_s": manifest["simulation"]["duration_ns"] / NS,
         "wall_s": wall_s,
         **flow_totals,
