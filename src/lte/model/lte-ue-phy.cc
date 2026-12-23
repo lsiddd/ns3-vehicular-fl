@@ -575,6 +575,12 @@ LteUePhy::GenerateCqiRsrpRsrq(const SpectrumValue& sinr)
         }
     }
 
+    // Link monitoring counts consecutive subframes, independently of trace sampling.
+    if (m_isConnected && m_enableRlfDetection)
+    {
+        RlfDetection(10 * std::log10(ComputeAvgSinr(m_ctrlSinrForRlf)));
+    }
+
     // Generate PHY trace
     m_rsrpSinrSampleCounter++;
     if (m_rsrpSinrSampleCounter == m_rsrpSinrSamplePeriod)
@@ -598,14 +604,6 @@ LteUePhy::GenerateCqiRsrpRsrq(const SpectrumValue& sinr)
         NS_LOG_INFO(this << " cellId " << m_cellId << " rnti " << m_rnti << " RSRP " << rsrp
                          << " SINR " << avSinr << " ComponentCarrierId "
                          << (uint16_t)m_componentCarrierId);
-        // trigger RLF detection only when UE has an active RRC connection
-        // and RLF detection attribute is set to true
-        if (m_isConnected && m_enableRlfDetection)
-        {
-            double avrgSinrForRlf = ComputeAvgSinr(m_ctrlSinrForRlf);
-            RlfDetection(10 * log10(avrgSinrForRlf));
-        }
-
         m_reportCurrentCellRsrpSinrTrace(m_cellId,
                                          m_rnti,
                                          rsrp,

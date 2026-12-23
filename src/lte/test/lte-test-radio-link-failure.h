@@ -59,6 +59,7 @@ class LteRadioLinkFailureTestCase : public TestCase
      * @param enbPositionList Position of the eNodeBs
      * @param ueJumpAwayPosition Vector holding the UE jump away coordinates
      * @param checkConnectedList the time at which UEs should have an active RRC connection
+     * @param samplePeriod Number of subframes between RSRP/SINR trace samples.
      */
     LteRadioLinkFailureTestCase(uint32_t numEnbs,
                                 uint32_t numUes,
@@ -67,7 +68,8 @@ class LteRadioLinkFailureTestCase : public TestCase
                                 std::vector<Vector> uePositionList,
                                 std::vector<Vector> enbPositionList,
                                 Vector ueJumpAwayPosition,
-                                std::vector<Time> checkConnectedList);
+                                std::vector<Time> checkConnectedList,
+                                uint16_t samplePeriod = 1);
 
     ~LteRadioLinkFailureTestCase() override;
 
@@ -200,6 +202,7 @@ class LteRadioLinkFailureTestCase : public TestCase
     uint32_t m_numUes;                     ///< number of UEs
     Time m_simTime;                        ///< simulation time
     bool m_isIdealRrc;                     ///< whether the LTE is configured to use ideal RRC
+    uint16_t m_samplePeriod;               ///< RSRP/SINR trace sampling interval in subframes
     std::vector<Vector> m_uePositionList;  ///< Position of the UEs
     std::vector<Vector> m_enbPositionList; ///< Position of the eNodeBs
     std::vector<Time>

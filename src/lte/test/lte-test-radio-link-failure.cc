@@ -26,6 +26,7 @@
 #include "ns3/lte-radio-bearer-info.h"
 #include "ns3/lte-rlc.h"
 #include "ns3/lte-ue-net-device.h"
+#include "ns3/lte-ue-phy.h"
 #include "ns3/mobility-helper.h"
 #include "ns3/object-map.h"
 #include "ns3/packet-sink-helper.h"
@@ -86,6 +87,17 @@ LteRadioLinkFailureTestSuite::LteRadioLinkFailureTestSuite()
                                                 enbPositionList,
                                                 ueJumpAwayPosition,
                                                 checkConnectedList),
+                TestCase::Duration::QUICK);
+
+    AddTestCase(new LteRadioLinkFailureTestCase(1,
+                                                1,
+                                                Seconds(2),
+                                                false,
+                                                uePositionList,
+                                                enbPositionList,
+                                                ueJumpAwayPosition,
+                                                checkConnectedList,
+                                                1000),
                 TestCase::Duration::QUICK);
 
     // Two eNBs: Ideal RRC PROTOCOL
@@ -150,12 +162,15 @@ LteRadioLinkFailureTestCase::LteRadioLinkFailureTestCase(uint32_t numEnbs,
                                                          std::vector<Vector> uePositionList,
                                                          std::vector<Vector> enbPositionList,
                                                          Vector ueJumpAwayPosition,
-                                                         std::vector<Time> checkConnectedList)
-    : TestCase(BuildNameString(numEnbs, numUes, isIdealRrc)),
+                                                         std::vector<Time> checkConnectedList,
+                                                         uint16_t samplePeriod)
+    : TestCase(BuildNameString(numEnbs, numUes, isIdealRrc) +
+               (samplePeriod == 1 ? "" : ", trace period " + std::to_string(samplePeriod))),
       m_numEnbs(numEnbs),
       m_numUes(numUes),
       m_simTime(simTime),
       m_isIdealRrc(isIdealRrc),
+      m_samplePeriod(samplePeriod),
       m_uePositionList(uePositionList),
       m_enbPositionList(enbPositionList),
       m_checkConnectedList(checkConnectedList),
@@ -318,6 +333,11 @@ LteRadioLinkFailureTestCase::DoRun()
     lteHelper->AssignStreams(enbDevs, randomStream, false);
     randomStream += 1000;
     ueDevs = lteHelper->InstallUeDevice(ueNodes);
+    for (auto it = ueDevs.Begin(); it != ueDevs.End(); ++it)
+    {
+        (*it)->GetObject<LteUeNetDevice>()->GetPhy()->SetAttribute("RsrpSinrSamplePeriod",
+                                                                   UintegerValue(m_samplePeriod));
+    }
     lteHelper->AssignStreams(ueDevs, randomStream, true);
     randomStream += 1000;
 
