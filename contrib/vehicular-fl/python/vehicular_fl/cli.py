@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import importlib.metadata
 import json
 import math
 import platform
@@ -29,22 +28,11 @@ from .learning import (
     partition,
 )
 from .mobility import BOLOGNA_REVISION, ns, prepare_bologna, read_fcd, smoke_tracks
+from .provenance import digest_file, digest_json, pair_digest, source_digests, versions
 from .reporting import report
 
 REPO = MODULE.parent.parent
 NR_REVISION = "1205eefe82a7d66400ac6aafddef2f94a42dcd15"
-
-
-def digest_file(path: Path) -> str:
-    with path.open("rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
-
-
-def digest_json(value: object) -> str:
-    encoded = json.dumps(
-        value, sort_keys=True, separators=(",", ":"), allow_nan=False
-    ).encode()
-    return hashlib.sha256(encoded).hexdigest()
 
 
 def write_json(path: Path, value: object) -> None:
@@ -293,15 +281,8 @@ def run(args: argparse.Namespace) -> None:
         name: digest_file(dataset_dir / name)
         for name, _ in data.train.train_list + data.train.test_list
     }
-    config["versions"] = {
-        "ns3": (REPO / "VERSION").read_text(encoding="utf-8").strip(),
-        "nr": NR_REVISION if config["rat"] == "nr" else None,
-        "python": platform.python_version(),
-        **{
-            name: importlib.metadata.version(name)
-            for name in ("torch", "torchvision", "eclipse-sumo", "numpy")
-        },
-    }
+    config["versions"] = versions(REPO)
+    config["source_sha256"] = source_digests(REPO)
 
     if args.output:
         output = args.output.resolve()
@@ -334,28 +315,7 @@ def run(args: argparse.Namespace) -> None:
         "tensors": learning.layout.fields,
         "initial_sha256": hashlib.sha256(learning.global_model).hexdigest(),
     }
-    paired = {
-        key: config[key]
-        for key in (
-            "scenario",
-            "dataset",
-            "dataset_sha256",
-            "algorithm",
-            "seed",
-            "simulation",
-            "vehicles",
-            "sites",
-            "traffic",
-            "training",
-            "model",
-        )
-    }
-    paired["network"] = {
-        key: value
-        for key, value in config["network"].items()
-        if key != "lte_fading_trace"
-    }
-    config["pair_sha256"] = digest_json(paired)
+    config["pair_sha256"] = pair_digest(config)
     write_json(output / "manifest.json", config)
     setup = time.perf_counter() - start
     with closing(learning):
@@ -386,7 +346,7 @@ def compare(args: argparse.Namespace) -> None:
     ]
     if len({run["pair_sha256"] for run in runs}) != 1:
         raise ValueError(
-            "runs differ in trajectories, data, training, timing or offered load"
+            "runs differ in sources, versions, trajectories, data, training, timing or offered load"
         )
     if args.json:
         print(json.dumps(runs, indent=2))
